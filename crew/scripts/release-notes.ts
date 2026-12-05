@@ -172,6 +172,9 @@ function groupOf(line: string, heading: string, files: string[]): Group {
   return FIX_WORDS.test(line) ? 'fix' : 'new';
 }
 
+/** The name a release goes by: the target repository's name, so a cut of owner/widgets reads "widgets v1.2.0" and gstack's own (garrytan/gstack) reads "gstack v1.2.0" as before (#5019). */
+export const releaseName = (repo: string) => repo.split('/').filter(Boolean).pop() ?? 'gstack';
+
 export function releaseKind(hotfix: boolean, exception: Exception | null | undefined): 'security' | 'regression' | 'hotfix' | 'regular' {
   return exception ? exception.kind : hotfix ? 'hotfix' : 'regular';
 }
@@ -204,7 +207,7 @@ export function releaseNotes(n: NotesInput): Notes {
   const changelogUrl = 'https://github.com/' + n.repo + '/blob/v' + n.version + '/CHANGELOG.md';
   const plural = span.length === 1 ? '' : 's';
   const render = (omitted: number) => [
-    '## gstack v' + n.version + (kind === 'regular' ? '' : ' (' + kind + ' release)'),
+    '## ' + releaseName(n.repo) + ' v' + n.version + (kind === 'regular' ? '' : ' (' + kind + ' release)'),
     '',
     ...(n.exception ? ['**' + KIND_LABEL[n.exception.kind] + ' release:** `' + n.exception.reason + '` (verified: ' + n.exception.evidence + '). Every version since the previous release ships with it.', ''] : []),
     ...(n.first || !n.prevVersion ? ['First tagged release: the ' + span.length + ' version' + plural + (n.prevVersion ? ' since v' + n.prevVersion : '') + '; the [full changelog](' + changelogUrl + ') has every earlier one.', ''] : []),

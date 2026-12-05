@@ -17,7 +17,7 @@ import {
   BACKSTOP_CHECK, CUT_WORKFLOW, FLOOR_HOURS, NEVER_GATING_WORKFLOWS, NOTES_CAP, NOTES_REF, REQUIRED_CHECK, SCHEDULED_GRACE_HOURS, changelogEntries, compareVersions, cutRelease, describePlan, floorStatus,
   gateVerdict, gitIn, planRelease, readTrainNotes, releaseNotes, sanitizeReason, stableMovedAt, verifyRegression, verifySecurity, type Gh, type Git, type TrainEvidence,
 } from '../scripts/release-cut';
-import { changeLine, changeSources, changesIn, type NotesSources } from '../scripts/release-notes';
+import { changeLine, changeSources, changesIn, releaseName, type NotesSources } from '../scripts/release-notes';
 import { BENCHMARK, waiverFromTag } from '../lib/release-benchmark';
 
 const bases: string[] = [];
@@ -646,6 +646,9 @@ describe('release-cut: cutting, hotfixes and the forward-only stable', () => {
     expect(git(f.origin, 'cat-file', '-t', 'v1.0.3')).toBe('tag');
     const create = f.state.calls.find(c => c[0] === 'release' && c[1] === 'create')!;
     expect(create).toContain('--verify-tag');
+    // #5019: the tag message and the release title name the target repository, not gstack.
+    expect(create[create.indexOf('--title') + 1]).toBe('r v1.0.3');
+    expect(git(f.origin, 'tag', '-l', '--format=%(contents:subject)', 'v1.0.3')).toBe('r v1.0.3 (regular release)');
     expect(fs.readFileSync(create[create.indexOf('--notes-file') + 1]!, 'utf8')).toContain('Fourth trims the preamble.');
 
     f.refresh();
@@ -661,7 +664,7 @@ describe('release-cut: cutting, hotfixes and the forward-only stable', () => {
     expect(promo.plan.hotfix).toBe(true);
     expect(promo.plan.prevStable).toBe(f.shas['1.0.3']);
     expect(promo.plan.prevTag).toBe('v1.0.3');
-    expect(promo.plan.notes).toContain('## gstack v1.0.4 (hotfix release)');
+    expect(promo.plan.notes).toContain('## r v1.0.4 (hotfix release)');
     expect(promo.plan.notes).not.toContain('First tagged release');
     expect(promo.plan.notes).toContain('compare/v1.0.3...v1.0.4');
     expect(promo.plan.notes).toContain('- Hotfix: the lease never blocks.');
@@ -879,7 +882,7 @@ describe('release-cut: the 72-hour floor', () => {
     if (!schedEarly.ok) { expect(schedEarly.code).toBe('REFUSED_FLOOR'); expect(schedEarly.message).toContain('a scheduled run needs 69 h (72 h less 3 h cron grace)'); }
     const schedOk = plan(FLOOR_HOURS - SCHEDULED_GRACE_HOURS, true);
     expect(schedOk.ok, JSON.stringify(schedOk)).toBe(true);
-    if (schedOk.ok) expect(schedOk.plan.notes).toContain('## gstack v1.0.4\n');
+    if (schedOk.ok) expect(schedOk.plan.notes).toContain('## r v1.0.4\n');
     const handInGrace = plan(70);
     expect(handInGrace.ok).toBe(false);
     if (!handInGrace.ok) expect(handInGrace.code).toBe('REFUSED_FLOOR');
@@ -1083,14 +1086,14 @@ describe('release-cut: the security exception', () => {
     expect(verified.plan.exception).toEqual({ kind: 'security', reason, evidence: 'commit ' + fix.slice(0, 12) + ' names GHSA-2345-cfgh-jmpq' });
     expect(verified.plan.floor.verdict).toBe('security');
     expect(verified.plan.ridingAlong).toBe(0);
-    expect(verified.plan.notes).toContain('## gstack v1.0.4 (security release)\n\n**Security release:** \`' + reason + '\` (verified: commit ' + fix.slice(0, 12) + ' names GHSA-2345-cfgh-jmpq).');
+    expect(verified.plan.notes).toContain('## r v1.0.4 (security release)\n\n**Security release:** \`' + reason + '\` (verified: commit ' + fix.slice(0, 12) + ' names GHSA-2345-cfgh-jmpq).');
     expect(describePlan(verified.plan, false)).toEqual(expect.arrayContaining(['SECURITY: `' + reason + '` (verified: commit ' + fix.slice(0, 12) + ' names GHSA-2345-cfgh-jmpq)', 'RIDING_ALONG: 0 other versions ship with the fix']));
 
     // The release step fails; a scheduled retry with no --security finishes it with the same reason, read back from the tag.
     f.state.createFails = 'v1.0.4';
     expect(cutRelease(verified.plan, { repo: f.repo, git: f.git, gh: f.gh, notesDir: f.base }).ok).toBe(false);
     delete f.state.createFails;
-    expect(git(f.origin, 'cat-file', '-p', 'v1.0.4')).toContain('gstack v1.0.4 (security release)\n\nSecurity: ' + reason + '\nVerified: commit ' + fix.slice(0, 12));
+    expect(git(f.origin, 'cat-file', '-p', 'v1.0.4')).toContain('r v1.0.4 (security release)\n\nSecurity: ' + reason + '\nVerified: commit ' + fix.slice(0, 12));
     f.refresh();
     const retry = planRelease({ repo: f.repo, ref: fix, git: f.git, gh: f.gh, now, scheduled: true });
     expect(retry.ok, JSON.stringify(retry)).toBe(true);
@@ -1113,7 +1116,7 @@ describe('release-cut: the security exception', () => {
     if (!next.ok) return;
     expect(next.plan.exception).toBeNull();
     expect(next.plan.prevTag).toBe('v1.0.4');
-    expect(next.plan.notes).toContain('## gstack v1.0.6\n');
+    expect(next.plan.notes).toContain('## r v1.0.6\n');
     expect(next.plan.ridingAlong).toBe(1);
     expect(next.plan.notes).toContain('compare/v1.0.4...v1.0.6');
     expect(next.plan.notes).not.toContain('Hardens tar extraction.');
@@ -1221,14 +1224,14 @@ describe('release-cut: the regression exception', () => {
     const evidence = '#91 carries the regression label and commit ' + fix.slice(0, 12) + ' references it; v1.0.3 (' + f.shas['1.0.3']!.slice(0, 12) + ') is an earlier stable release';
     expect(verified.plan.exception).toEqual({ kind: 'regression', reason, evidence });
     expect(verified.plan.floor).toEqual({ verdict: 'regression', line: 'FLOOR: bypassed by the regression exception (stable moved to v1.0.4 at ' + isoZ(moved.at) + ', 1.0 h ago)' });
-    expect(verified.plan.notes).toContain('## gstack v1.0.5 (regression release)\n\n**Regression release:** \`' + reason + '\` (verified: ' + evidence + ').');
+    expect(verified.plan.notes).toContain('## r v1.0.5 (regression release)\n\n**Regression release:** \`' + reason + '\` (verified: ' + evidence + ').');
     expect(describePlan(verified.plan, false)).toContain('REGRESSION: \`' + reason + '\` (verified: ' + evidence + ')');
 
     // The release step fails; a scheduled retry with no flag finishes it with the record read back from the tag.
     f.state.createFails = 'v1.0.5';
     expect(cutRelease(verified.plan, { repo: f.repo, git: f.git, gh: f.gh, notesDir: f.base }).ok).toBe(false);
     delete f.state.createFails;
-    expect(git(f.origin, 'cat-file', '-p', 'v1.0.5')).toContain('gstack v1.0.5 (regression release)\n\nRegression: ' + reason + '\nVerified: ' + evidence);
+    expect(git(f.origin, 'cat-file', '-p', 'v1.0.5')).toContain('r v1.0.5 (regression release)\n\nRegression: ' + reason + '\nVerified: ' + evidence);
     f.refresh();
     f.state.api = {};
     const retry = planRelease({ repo: f.repo, git: f.git, gh: f.gh, now: () => moved.at + 2 * H, scheduled: true });
@@ -1372,7 +1375,7 @@ describe('release-cut: notes', () => {
     if (!notes.ok) return;
     expect(notes.versions).toBe(2);
     expect(notes.body).toBe([
-      '## gstack v2.1.0.0', '',
+      '## r v2.1.0.0', '',
       "### What's new", '',
       '- /review now reads Rust files. ([#11](https://github.com/o/r/pull/11))',
       '- `gstack-redact` now says its 16 MiB limit.',
@@ -1556,5 +1559,24 @@ describe('release-cut: notes', () => {
   test('a change line keeps a parenthetical that only starts like an issue code', () => {
     expect(changeLine('**Receipts now pin each file (SHA-256 of its bytes, not its name).** More.')).toBe('Receipts now pin each file (SHA-256 of its bytes, not its name).');
     expect(changeLine('**Reports lead with failures (GST-1455, GST-2349).** More.')).toBe('Reports lead with failures.');
+  });
+});
+
+describe('release-cut: the release name (#5019)', () => {
+  // Value: protects=a cut of another repository is titled with that repository's name while gstack's own cut keeps "gstack";
+  //   fails_when=the tag message, release title, notes heading or dry-run command hard-codes gstack; seam=releaseName + describePlan
+  test('the name is the repository name, and gstack keeps its own', () => {
+    expect(releaseName('garrytan/gstack')).toBe('gstack');
+    expect(releaseName('acme/widgets')).toBe('widgets');
+    expect(releaseName('widgets')).toBe('widgets');
+  });
+
+  test('the dry-run command names the target repository', () => {
+    const f = fixture();
+    const planned = planRelease({ repo: f.repo, git: f.git, gh: f.gh });
+    expect(planned.ok).toBe(true);
+    if (!planned.ok) return;
+    expect(describePlan(planned.plan, true, 'acme/widgets').at(-1)).toContain('--title "widgets v1.0.3"');
+    expect(describePlan(planned.plan, true).at(-1)).toContain('--title "gstack v1.0.3"');
   });
 });
